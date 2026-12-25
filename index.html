@@ -575,6 +575,13 @@ body { color:var(--text); font-family:var(--font); display:flex; flex-direction:
 
 /* Disclaimer */
 .smc-disclaimer { font-size:10px; color:var(--dim); text-align:center; line-height:1.6; padding:4px 0 8px; }
+.calc-box{background:var(--s2);border:1px solid var(--border);border-radius:12px;padding:12px;margin:8px 0;font-size:11px;line-height:1.7;text-align:left;color:var(--text)}
+.calc-head,.calc-row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.calc-head{font-size:13px}.calc-badge{font-weight:800;padding:2px 10px;border-radius:6px;border:1px solid}
+.calc-badge.ENTER{color:var(--safe)}.calc-badge.WAIT{color:var(--warn)}.calc-badge.AVOID{color:var(--danger)}
+.calc-note{color:var(--soft)}.calc-box input{width:100px;background:var(--s3);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px}
+.calc-no .smc-setup-card,.calc-no [class^="verdict"],.calc-wrap .smc-setup-card:has(.smc-setup-action.short){display:none}
+.calc-no [class*="score-"]{opacity:.35}
 </style>
 </head>
 <body>
@@ -909,6 +916,10 @@ body { color:var(--text); font-family:var(--font); display:flex; flex-direction:
 
   <!-- ══ SETTINGS PAGE ══ -->
   <div class="page" id="pg-settings">
+    <div class="calc-box"><b>CALC risk</b>
+      <label class="calc-row">Margin (USD)<input id="calcMargin" type="number" min="1" inputmode="decimal"></label>
+      <label class="calc-row">Leverage (max 1.6)<input id="calcLev" type="number" min="1" max="1.6" step="0.1" inputmode="decimal"></label>
+      <button class="trap-run-btn" onclick="calcSaveCfg()">Save CALC settings</button></div>
     <div class="set-page">
       <h2>⚙️ Settings</h2>
 
@@ -1189,7 +1200,8 @@ function gotoPage(page) {
 // KES conversion rate (approximate — fetched live if possible)
 let KES_RATE = 129.5; // 1 USD ≈ 129.5 KES (updated on load)
 let homeHidden = false;
-let homeApiKey = 'XkVHjWNmJAqMYteb8zf9m7jemsNyI2kWPEIhfXK8KakuumZuggUMTxYeToJp9bNI', homeApiSecret = 'YDVUzOIcHlizcRtDaBTvlAVRXg468QIVKvTnMhKyHIARdp2gQUkM7QyY1eIVwT2w';
+if(!lsGet('keys_v2')){lsSet('home_apikey','');lsSet('home_apisecret','');lsSet('keys_v2','1');} // purge the old embedded key
+let homeApiKey = lsGet('home_apikey')||'', homeApiSecret = lsGet('home_apisecret')||'';
 let homePortfolioData = null;
 let homeCurrentPeriod = '1D';
 const ALLOC_COLORS = ['#4f8cf5','#9b72f5','#1adb8a','#f5c842','#f04f6b','#f5864f','#4fc3f7','#a5d6a7','#ce93d8','#80cbc4'];
@@ -1288,20 +1300,7 @@ async function binanceSignedFetch(endpoint, params={}) {
     }
   }
 
-  // ── Direct fetch (works only if Binance ever lifts CORS) ──
-  const ts = Date.now();
-  const qParts = Object.entries({...params, timestamp:ts}).map(([k,v])=>`${k}=${v}`).join('&');
-  const signature = await hmacSHA256(homeApiSecret, qParts);
-  const url = `https://api.binance.com${endpoint}?${qParts}&signature=${signature}`;
-  const r = await fetch(url, {
-    headers: { 'X-MBX-APIKEY': homeApiKey },
-    signal: AbortSignal.timeout(10000)
-  });
-  if (!r.ok) {
-    const err = await r.json().catch(()=>({}));
-    throw new Error(err.msg || `HTTP ${r.status}`);
-  }
-  return r.json();
+  throw new Error('Proxy offline. Account data only goes through your proxy.');
 }
 
 async function fetchKesRate() {
@@ -1325,9 +1324,6 @@ function homeSetLoadingTxt(txt) {
 
 async function homeInit() {
   // Load saved keys
-  // Keys are hardcoded — sync to localStorage so Settings shows connected
-  lsSet('home_apikey', homeApiKey);
-  lsSet('home_apisecret', homeApiSecret);
 
   // Always check proxy status (fast 1.5s timeout, non-blocking for setup view)
   checkProxy(); // fire-and-forget; updates the pill when it resolves
@@ -1339,7 +1335,7 @@ async function homeInit() {
     if (!proxyAvailable) {
       homeShowSection('setup');
       homeRenderDemo();
-      showToast('⚠️ Start coinwatch-proxy.js to load your balance');
+      showToast('⚠️ Proxy offline: deploy main.ts to load your balance');
       return;
     }
     homeSetLoadingTxt('Loading your portfolio…');
@@ -1361,6 +1357,7 @@ async function settingsConnect() {
   btn.disabled = true; btn.textContent = '🔄 Connecting…';
   try {
     await fetchKesRate();
+    await checkProxy();
     // Quick test: fetch account info
     const account = await binanceSignedFetch('/api/v3/account');
     if (!account?.balances) throw new Error('Invalid response — check key permissions');
@@ -2478,7 +2475,7 @@ async function runSMCAnalysis() {
     const ts = new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
     const tfLabel = {'15m':'15 min','1h':'1 hour','4h':'4 hours','1d':'1 day'}[tf]||tf;
 
-    res.innerHTML = `
+    res.innerHTML = `<div class="calc-wrap"><div class="calc-slot" data-coin="${rawSym}"></div>
     <!-- BIAS BANNER -->
     <div class="smc-bias-banner ${bias.bias}">
       <div class="smc-bias-ico">${biasIco}</div>
@@ -2687,7 +2684,7 @@ async function runSMCAnalysis() {
     <div style="font-size:12px;font-weight:700;margin-bottom:8px;">✅ SMC Confluence Checklist — ${passCount}/${checks.length} passing</div>
     <div class="smc-checklist">${checkHtml}</div>
 
-    <div style="font-size:10px;color:var(--dim);text-align:center;padding:4px 0 8px">Analysis at ${ts} · ${rawSym}/USDT · ${tfLabel} · Data: Binance</div>
+    <div style="font-size:10px;color:var(--dim);text-align:center;padding:4px 0 8px">Analysis at ${ts} · ${rawSym}/USDT · ${tfLabel} · Data: Binance</div></div>
     `;
 
   } catch(e) {
@@ -2887,7 +2884,7 @@ function buildCard(s){
   const obPill=s.ob>0.6?`<div class="sig-pill good">🛒 More buyers than sellers</div>`:s.ob<0.4?`<div class="sig-pill bad">🚪 More sellers than buyers</div>`:`<div class="sig-pill neu">Buyers &amp; sellers balanced</div>`;
   const convPill=s.conv.net>2?`<div class="sig-pill good">🕯️ Last 5 candles mostly green</div>`:s.conv.net<-2?`<div class="sig-pill bad">🕯️ Last 5 candles mostly red</div>`:`<div class="sig-pill neu">🕯️ Mixed candles</div>`;
   const boundPill=s.nearBound?`<div class="sig-pill warn">⚡ Near price boundary</div>`:'';
-  return `<div class="scard ${typeClass[s.type]}"><div class="scard-stripe"></div><div class="scard-body">
+  return `<div class="calc-wrap"><div class="calc-slot" data-coin="${s.sym}"></div><div class="scard ${typeClass[s.type]}"><div class="scard-stripe"></div><div class="scard-body">
     <div class="coin-header">
       <div class="coin-left"><div class="coin-avatar">${abbr}</div><div><div class="coin-name">${s.sym}/USDT</div><div class="coin-price">$${f(s.cur)} · Vol: $${volFmt(s.vol)}</div></div></div>
       <div class="coin-right"><div class="signal-badge ${typeBadge[s.type]}">${typeLabel[s.type]}</div><button class="watch-star ${isWatching?'on':''}" onclick="toggleWatch('${s.sym}',this)">${isWatching?'⭐ Saved':'☆ Save'}</button></div>
@@ -2914,7 +2911,7 @@ function buildCard(s){
       <div class="stat-cell"><div class="stat-lbl">Activity Δ</div><div class="stat-val ${s.va>0?'up':'dn'}">${pct(s.va)}</div></div>
     </div>
     <div class="card-time">Detected at ${ts}</div>
-  </div></div>`;
+  </div></div></div>`;
 }
 
 // ══════════════════════════════════════════════════════════
@@ -3004,6 +3001,7 @@ function renderWatchlist(){
           </div>
         </div>
       </div>
+      <div class="calc-slot" data-coin="${sym}"></div>
       <div class="trap-panel" id="trap-${sym}">
         <div class="trap-panel-hdr">
           <div class="trap-panel-title">⚡ Trap Analysis</div>
@@ -3184,7 +3182,7 @@ async function checkIfTrapped(){
     else if(inRange){cls2='check-result meh';ico2='😐';headline=`Inside zone but underwater`;body2=`Down ${pct(Math.abs(pnl))} but still inside the current zone — recovery possible.`;}
     else{cls2='check-result good';ico2='✅';headline=`Your buy price has a cushion`;body2=`Down ${pct(Math.abs(pnl))} but entry is below range top. Watch closely.`;}
     res.className=cls2;res.style.display='block';
-    res.innerHTML=`<div class="cr-status">${ico2}</div><div class="cr-headline">${headline}</div><div class="cr-body">${body2}</div>
+    res.innerHTML=`<div class="calc-slot" data-coin="${coin.replace(/[^A-Z0-9]/g,'')}"></div><div class="cr-status">${ico2}</div><div class="cr-headline">${headline}</div><div class="cr-body">${body2}</div>
       <div class="cr-stats">
         <div class="cr-stat"><div class="cr-stat-lbl">Your buy price</div><div class="cr-stat-val">$${f(buyPrice)}</div></div>
         <div class="cr-stat"><div class="cr-stat-lbl">Current price</div><div class="cr-stat-val">$${f(cur)}</div></div>
@@ -3195,59 +3193,13 @@ async function checkIfTrapped(){
   btn.disabled=false;btn.innerHTML='Check My Position';
 }
 
-async function checkSafeToBuy(){
-  const coin=(document.getElementById('safeCoin').value||'').toUpperCase().trim().replace('USDT','');
-  const amount=parseFloat(document.getElementById('safeAmount').value);
-  if(!coin){showToast('⚠️ Please enter a coin name');return;}
-  const btn=document.getElementById('safeBtn');
-  btn.disabled=true;btn.innerHTML='<span class="spin"></span> Checking…';
-  const res=document.getElementById('safeResult');
-  res.className='safe-result';res.style.display='none';
-  try{
-    const sym=coin+'USDT';
-    const [ticker,klines,depth]=await Promise.all([
-      apiFetch(`/ticker/24hr?symbol=${sym}`),
-      apiFetch(`/klines?symbol=${sym}&interval=4h&limit=50`),
-      apiFetch(`/depth?symbol=${sym}&limit=20`)
-    ]);
-    const cur=parseFloat(ticker.lastPrice);
-    const closes=klines.map(k=>+k[4]),highs=klines.map(k=>+k[2]),lows=klines.map(k=>+k[3]),vols=klines.map(k=>+k[5]);
-    const half=Math.floor(klines.length/2);
-    const oldH=Math.max(...highs.slice(0,half)),oldL=Math.min(...lows.slice(0,half));
-    const newH=Math.max(...highs.slice(half)),newL=Math.min(...lows.slice(half));
-    const r3=rsi(closes),e20=ema(closes,20),e50=ema(closes,50);
-    const va=volAccel(vols);
-    let ob=0.5;
-    if(depth?.bids&&depth?.asks){const bv=depth.bids.slice(0,15).reduce((s,b)=>s+parseFloat(b[1]),0);const av=depth.asks.slice(0,15).reduce((s,a)=>s+parseFloat(a[1]),0);ob=bv/(bv+av);}
-    const trendUp=e20>e50;
-    const nearBottom=((cur-newL)/(newH-newL||1))<0.25,nearTop=((cur-newL)/(newH-newL||1))>0.75;
-    let safeScore=0;
-    if(trendUp)safeScore+=25;if(ob>0.55)safeScore+=20;if(r3!==null&&r3<50)safeScore+=20;if(nearBottom)safeScore+=20;if(va>5)safeScore+=10;
-    const coinsYouGet=amount?`If you spend $${amount}, you get ~${(amount/cur).toFixed(4)} ${coin}.`:'';
-    const worstCase=`If it drops to zone bottom ($${f(newL)}), that's ${(((newL-cur)/cur)*100).toFixed(2)}%.`;
-    let cls3,ico3,headline2,body3;
-    if(safeScore>=65&&trendUp&&!nearTop){cls3='safe-result good';ico3='✅';headline2=`Reasonable time to buy ${coin}`;body3=`Price at $${f(cur)}, in lower part of zone. Trend up. ${coinsYouGet} ${worstCase}`;}
-    else if(nearTop||(!trendUp&&safeScore<50)){cls3='safe-result bad';ico3='⛔';headline2=`Not the best time to buy ${coin}`;body3=`${nearTop?`Price near TOP of zone — sellers tend to push it back.`:`Trend pointing down.`} ${coinsYouGet} ${worstCase}`;}
-    else{cls3='safe-result meh';ico3='⚠️';headline2=`Mixed signals on ${coin}`;body3=`No clear signal. ${coinsYouGet} Consider buying a small portion only. ${worstCase}`;}
-    res.className=cls3;res.style.display='block';
-    res.innerHTML=`<div class="cr-status">${ico3}</div><div class="cr-headline">${headline2}</div><div class="cr-body">${body3}</div>
-      <div class="cr-stats">
-        <div class="cr-stat"><div class="cr-stat-lbl">Current price</div><div class="cr-stat-val">$${f(cur)}</div></div>
-        <div class="cr-stat"><div class="cr-stat-lbl">Zone</div><div class="cr-stat-val ac">$${f(newL)} – $${f(newH)}</div></div>
-        <div class="cr-stat"><div class="cr-stat-lbl">Trend</div><div class="cr-stat-val ${trendUp?'up':'dn'}">${trendUp?'⬆️ Up':'⬇️ Down'}</div></div>
-        <div class="cr-stat"><div class="cr-stat-lbl">Safety score</div><div class="cr-stat-val" style="color:${safeScore>=65?'var(--safe)':safeScore>=45?'var(--warn)':'var(--danger)'}">${safeScore}/100</div></div>
-      </div>`;
-  }catch(e){res.className='safe-result bad';res.style.display='block';res.innerHTML=`<div class="cr-status">❌</div><div class="cr-headline">Could not find that coin</div><div class="cr-body">Examples: BTC, ETH, SOL, BNB</div>`;}
-  btn.disabled=false;btn.innerHTML='Check Before I Buy';
-}
-
 function renderProtectAlerts(){
   const el=document.getElementById('wlAlerts');
   if(watchlist.size===0||signals.length===0){el.innerHTML='';return;}
   const alerts=signals.filter(s=>watchlist.has(s.sym));
   if(alerts.length===0){el.innerHTML='';return;}
   el.innerHTML=`<div style="font-size:13px;font-weight:700;margin-bottom:8px;">⭐ Alerts for your watchlist</div>`+
-    alerts.map(s=>{const v=getVerdict(s);return`<div class="wl-alert-card"><div class="wla-top"><span class="wla-sym">${s.sym}/USDT</span><span class="wla-badge ${typeBadge[s.type]}">${typeLabel[s.type]}</span></div><div class="wla-body">${v.head}</div><div class="wla-time">Signal strength: ${s.score}/100</div></div>`;}).join('');
+    alerts.map(s=>{const v=getVerdict(s);return`<div class="wl-alert-card calc-wrap"><div class="calc-slot" data-coin="${s.sym}"></div><div class="wla-top"><span class="wla-sym">${s.sym}/USDT</span><span class="wla-badge ${typeBadge[s.type]}">${typeLabel[s.type]}</span></div><div class="wla-body">${v.head}</div><div class="wla-time">Signal strength: ${s.score}/100</div></div>`;}).join('');
 }
 
 // ══════════════════════════════════════════════════════════
@@ -3258,6 +3210,103 @@ function renderHistory(){
   if(signalHistory.length===0){el.innerHTML=`<div class="empty"><div class="empty-ico">📜</div><div class="empty-h">No history yet</div><div class="empty-p">Run your first scan and every signal found will be saved here.</div></div>`;return;}
   el.innerHTML=signalHistory.slice(0,60).map(h=>`<div class="hist-item"><div class="hi-left"><div class="sym">${h.sym}/USDT</div><div class="ts">${new Date(h.ts).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}</div></div><div class="hi-right"><div class="hi-score" style="color:${h.score>=70?'var(--safe)':h.score>=40?'var(--warn)':'var(--soft)'}">${h.score}/100</div><div class="hi-type">${typeLabel[h.type]||h.type}</div></div></div>`).join('');
 }
+
+// ══ CALC SYSTEM ══ (long-only, closed daily candles; CALC verdict overrides Scanner and SMC)
+const CALC_BIAS=['COIN_FLIP','LONG','COIN_FLIP','LONG','COIN_FLIP','COIN_FLIP','LONG','LONG','AVOID','LONG','COIN_FLIP','AVOID_SETUP'];
+const NOV_LATE_DAY=21;
+function calcMonth(d=new Date()){const m=d.getUTCMonth();const bias=(m===10&&d.getUTCDate()>=NOV_LATE_DAY)?'AVOID':CALC_BIAS[m];
+  return{name:d.toLocaleString('en',{month:'short',timeZone:'UTC'}),bias,blocked:bias.startsWith('AVOID')};}
+function calcCfg(){let c={};try{c=JSON.parse(lsGet('calccfg'))||{};}catch(e){}
+  return{margin:c.margin>0?+c.margin:5000,lev:c.lev>0?Math.min(1.6,Math.max(1,+c.lev)):1.6};}
+function calcHigherLow(candles,swings){
+  const l=swings.lows.slice(-2);if(l.length<2||l[1].price<=l[0].price)return false;
+  const h=swings.highs.filter(x=>x.idx>l[0].idx&&x.idx<l[1].idx).pop();
+  return !!h&&candles.slice(l[1].idx+1).some(k=>+k[4]>h.price);}
+function calcBtcOk(c){const cl=c.map(k=>+k[4]),lo=c.map(k=>+k[3]);
+  return cl[cl.length-1]>ema(cl,20)&&Math.min(...lo.slice(-10))>Math.min(...lo.slice(-20,-10));}
+
+function calcEngine(coin,candles50,smcData,btcData){
+  const {price,swings,obs,atrVal}=smcData, cfg=calcCfg(), month=calcMonth();
+  const closes=candles50.map(k=>+k[4]), last=closes[closes.length-1];
+  // (a) daily CLOSE back above the most recent swing low that was lost on a close
+  const lost=[...swings.lows].reverse().find(s=>closes.slice(s.idx+1).some(c=>c<s.price));
+  const vol=a=>avgArr(a.map(k=>+k[5]));
+  const checks=[
+    ['Reclaim: daily close above lost SMC level',!!lost&&last>lost.price],
+    ['Higher low + break of bounce high',calcHigherLow(candles50,swings)],
+    ['Bounce volume (last 25) > fall volume (first 25)',vol(candles50.slice(25))>vol(candles50.slice(0,25))]];
+  const score=checks.filter(c=>c[1]).length;
+  const isBtc=coin==='BTC', btcOk=isBtc||calcBtcOk(btcData);
+  const move4d=(price/closes[closes.length-4]-1)*100;
+
+  // Levels
+  const ob=obs.filter(o=>o.type==='OB_BULL'&&o.low<price).sort((a,b)=>b.low-a.low)[0];
+  const sw=swings.lows.filter(s=>s.price<price).map(s=>s.price).sort((a,b)=>b-a)[0];
+  let sl=ob?ob.low*0.998:sw?sw*0.998:price-1.5*atrVal;
+  if(!(sl>0&&sl<price))sl=price*0.92;
+  const entry=price, zone=[Math.max(sl*1.005,price-0.5*atrVal),price], risk=entry-sl;
+  const highs=swings.highs.map(s=>s.price).sort((a,b)=>a-b), tps=[];
+  for(let i=0;i<3;i++){const prev=i?tps[i-1]:entry;tps.push(highs.find(h=>h>=prev+risk*(i?0.5:1))||prev+risk);}
+
+  // Page 1: risk
+  const position=cfg.margin*cfg.lev, qty=position/entry;
+  const out=p=>({price:p,pnl:qty*(p-entry),roi:qty*(p-entry)/cfg.margin*100});
+  const results=[out(sl),...tps.map(out)];
+  const blended=results.slice(1).reduce((s,r,i)=>s+r.pnl*[0.33,0.33,0.34][i],0);
+
+  // Verdict
+  let verdict='ENTER',reason='All CALC conditions met';
+  if(month.blocked){verdict='AVOID';reason=month.bias==='AVOID_SETUP'?'December: map the setup only, no LONG entry':month.name+' is an AVOID month';}
+  else if(move4d>15){verdict='WAIT';reason=`DO NOT CHASE: up ${move4d.toFixed(1)}% in 4 days`;}
+  else if(score<2){verdict='WAIT';reason=`Confirmation ${score}/3, needs 2`;}
+  else if(!btcOk){verdict='WAIT';reason='BTC has not confirmed';}
+  return{coin,month,checks,score,btcOk,isBtc,move4d,entry,zone,sl,tps,cfg,position,qty,results,blended,verdict,reason};
+}
+
+const calcCache=new Map();let calcQueue=Promise.resolve();
+async function calcDaily(coin){ // returns closed candles + live price
+  const k=await apiFetch(`/klines?symbol=${coin}USDT&interval=1d&limit=51`);
+  if(!Array.isArray(k)||k.length<51)throw new Error('needs 50 closed daily candles');
+  return{closed:k.slice(0,50),price:+k[50][4]};}
+function calcFor(coin){
+  const hit=calcCache.get(coin);if(hit&&Date.now()-hit.ts<60000)return hit.p;
+  const p=calcQueue.then(async()=>{
+    const d=await calcDaily(coin), btc=coin==='BTC'?d:await calcDaily('BTC');
+    const swings=detectSwings(d.closed,3);
+    return calcEngine(coin,d.closed,{price:d.price,swings,obs:detectOrderBlocks(d.closed,swings),atrVal:atr(d.closed)},btc.closed);});
+  calcQueue=p.catch(()=>{});calcCache.set(coin,{ts:Date.now(),p});p.catch(()=>calcCache.delete(coin));return p;}
+function calcMoney(u){const s=u<0?'−':'';u=Math.abs(u);return `${s}$${u.toFixed(0)} · ${s}KSh${(u*KES_RATE).toFixed(0)}`;}
+function calcPanel(r){
+  const names=['SL','TP1 (33%)','TP2 (33%)','TP3 (34%)'];
+  return `<div class="calc-box"><div class="calc-head"><b>CALC ${r.coin}</b><span class="calc-badge ${r.verdict}">${r.verdict}</span></div>
+  <div>${r.reason}</div>
+  <div class="calc-row"><span>Month: ${r.month.name} ${r.month.bias.replace('_',' ')}</span><span>Score ${r.score}/3</span></div>
+  ${r.checks.map(c=>`<div>${c[1]?'✅':'⬜'} ${c[0]}</div>`).join('')}
+  <div>${r.isBtc?'':(r.btcOk?'✅':'⬜')+' BTC confirms · '}4-day move ${pct(r.move4d)}</div>
+  <div class="calc-row"><span>${r.verdict==='ENTER'?'Entry zone':'Reference zone (not an entry)'}</span><span>$${f(r.zone[0])} – $${f(r.zone[1])}</span></div>
+  ${r.results.map((x,i)=>`<div class="calc-row"><span>${names[i]} $${f(x.price)}</span><span class="${x.pnl<0?'dn':'up'}">${calcMoney(x.pnl)} (${pct(x.roi)})</span></div>`).join('')}
+  <div class="calc-row"><span>All three targets</span><span>${calcMoney(r.blended)} (${pct(r.blended/r.cfg.margin*100)})</span></div>
+  <div class="calc-note">Margin ${calcMoney(r.cfg.margin)} × ${r.cfg.lev} = ${calcMoney(r.position)} · qty ${r.qty.toPrecision(5)}. Excludes fees, interest and slippage.</div></div>`;}
+async function calcFill(el){
+  el.dataset.done='1';const wrap=el.closest('.calc-wrap');
+  wrap?.classList.add('calc-no'); // suppress other entry advice until CALC says ENTER
+  try{const r=await calcFor(el.dataset.coin);el.innerHTML=calcPanel(r);wrap?.classList.toggle('calc-no',r.verdict!=='ENTER');}
+  catch(e){el.innerHTML=`<div class="calc-box">CALC unavailable for ${el.dataset.coin}: no verdict, do not enter.</div>`;}}
+new MutationObserver(()=>document.querySelectorAll('.calc-slot:not([data-done])').forEach(calcFill)).observe(document.body,{childList:true,subtree:true});
+function calcSaveCfg(){lsSet('calccfg',JSON.stringify({margin:+document.getElementById('calcMargin').value,lev:+document.getElementById('calcLev').value}));
+  const c=calcCfg();document.getElementById('calcMargin').value=c.margin;document.getElementById('calcLev').value=c.lev;calcCache.clear();showToast('CALC settings saved');}
+document.getElementById('calcMargin').value=calcCfg().margin;document.getElementById('calcLev').value=calcCfg().lev;
+fetchKesRate();
+
+async function checkSafeToBuy(){
+  const coin=(document.getElementById('safeCoin').value||'').toUpperCase().trim().replace('USDT','').replace(/[^A-Z0-9]/g,'');
+  if(!coin){showToast('⚠️ Please enter a coin name');return;}
+  const res=document.getElementById('safeResult'),amt=parseFloat(document.getElementById('safeAmount').value);
+  res.className='safe-result meh';res.style.display='block';res.textContent='Running CALC…';
+  try{const r=await calcFor(coin);
+    res.className='safe-result '+({ENTER:'good',WAIT:'meh',AVOID:'bad'})[r.verdict];
+    res.innerHTML=(amt>0?`<div>$${amt} buys about ${(amt/r.entry).toFixed(4)} ${coin} without leverage.</div>`:'')+calcPanel(r);
+  }catch(e){res.className='safe-result bad';res.textContent='CALC could not run for '+coin+'. No verdict, do not enter.';}}
 
 // ══════════════════════════════════════════════════════════
 // INIT
