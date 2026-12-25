@@ -3269,7 +3269,7 @@ async function calcDaily(coin){ // returns closed candles + live price
   if(!Array.isArray(k)||k.length<51)throw new Error('needs 50 closed daily candles');
   return{closed:k.slice(0,50),price:+k[50][4]};}
 function calcFor(coin){
-  const hit=calcCache.get(coin);if(hit&&Date.now()-hit.ts<60000)return hit.p;
+  const hit=calcCache.get(coin);if(hit&&Date.now()-hit.ts<15000)return hit.p;
   const p=calcQueue.then(async()=>{
     const d=await calcDaily(coin), btc=coin==='BTC'?d:await calcDaily('BTC');
     const swings=detectSwings(d.closed,3);
@@ -3277,21 +3277,33 @@ function calcFor(coin){
   calcQueue=p.catch(()=>{});calcCache.set(coin,{ts:Date.now(),p});p.catch(()=>calcCache.delete(coin));return p;}
 function calcMoney(u){const s=u<0?'−':'';u=Math.abs(u);return `${s}$${u.toFixed(0)} · ${s}KSh${(u*KES_RATE).toFixed(0)}`;}
 function calcPanel(r){
+  const at=p=>{const u=r.qty*(p-r.entry);return `<span class="${u<0?'dn':'up'}">${calcMoney(u)} (${pct(u/r.cfg.margin*100)})</span>`;};
   const names=['SL','TP1 (33%)','TP2 (33%)','TP3 (34%)'];
   return `<div class="calc-box"><div class="calc-head"><b>CALC ${r.coin}</b><span class="calc-badge ${r.verdict}">${r.verdict}</span></div>
   <div>${r.reason}</div>
+  <div class="calc-row"><b>Current price $${f(r.entry)}</b><span class="calc-note">updated ${new Date().toLocaleTimeString()}</span></div>
   <div class="calc-row"><span>Month: ${r.month.name} ${r.month.bias.replace('_',' ')}</span><span>Score ${r.score}/3</span></div>
   ${r.checks.map(c=>`<div>${c[1]?'✅':'⬜'} ${c[0]}</div>`).join('')}
   <div>${r.isBtc?'':(r.btcOk?'✅':'⬜')+' BTC confirms · '}4-day move ${pct(r.move4d)}</div>
   <div class="calc-row"><span>${r.verdict==='ENTER'?'Entry zone':'Reference zone (not an entry)'}</span><span>$${f(r.zone[0])} – $${f(r.zone[1])}</span></div>
   ${r.results.map((x,i)=>`<div class="calc-row"><span>${names[i]} $${f(x.price)}</span><span class="${x.pnl<0?'dn':'up'}">${calcMoney(x.pnl)} (${pct(x.roi)})</span></div>`).join('')}
   <div class="calc-row"><span>All three targets</span><span>${calcMoney(r.blended)} (${pct(r.blended/r.cfg.margin*100)})</span></div>
+  <div><b>If you buy at $${f(r.entry)} and sell at:</b></div>
+  ${[-10,-5,5,10,15,20].map(m=>{const p=r.entry*(1+m/100);return `<div class="calc-row"><span>${m>0?'+':''}${m}% · $${f(p)}</span>${at(p)}</div>`;}).join('')}
+  <label class="calc-row">Your own sell price<input type="number" step="any" inputmode="decimal" value="${calcTargets[r.coin]||''}" data-coin="${r.coin}" data-entry="${r.entry}" data-qty="${r.qty}" data-margin="${r.cfg.margin}" oninput="calcCustom(this)"></label>
+  <div class="calc-out">${calcTargets[r.coin]>0?at(+calcTargets[r.coin]):''}</div>
+  <div class="calc-note">These are what-if sums, not price predictions.</div>
   <div class="calc-note">Margin ${calcMoney(r.cfg.margin)} × ${r.cfg.lev} = ${calcMoney(r.position)} · qty ${r.qty.toPrecision(5)}. Excludes fees, interest and slippage.</div></div>`;}
+const calcTargets={};
+function calcCustom(i){const d=i.dataset,p=+i.value,u=d.qty*(p-d.entry);calcTargets[d.coin]=i.value;
+  i.closest('.calc-box').querySelector('.calc-out').textContent=p>0?`${calcMoney(u)} (${pct(u/d.margin*100)})`:'';}
+setInterval(()=>{if(document.hidden)return;document.querySelectorAll('.calc-slot[data-done]').forEach(el=>{
+  if(el.offsetParent&&!el.contains(document.activeElement))calcFill(el);});},30000);
 async function calcFill(el){
   el.dataset.done='1';const wrap=el.closest('.calc-wrap');
-  wrap?.classList.add('calc-no'); // suppress other entry advice until CALC says ENTER
+  if(!el.innerHTML.trim())wrap?.classList.add('calc-no'); // suppress other entry advice until CALC says ENTER
   try{const r=await calcFor(el.dataset.coin);el.innerHTML=calcPanel(r);wrap?.classList.toggle('calc-no',r.verdict!=='ENTER');}
-  catch(e){el.innerHTML=`<div class="calc-box">CALC unavailable for ${el.dataset.coin}: no verdict, do not enter.</div>`;}}
+  catch(e){wrap?.classList.add('calc-no');el.innerHTML=`<div class="calc-box">CALC unavailable for ${el.dataset.coin}: no verdict, do not enter.</div>`;}}
 new MutationObserver(()=>document.querySelectorAll('.calc-slot:not([data-done])').forEach(calcFill)).observe(document.body,{childList:true,subtree:true});
 function calcSaveCfg(){lsSet('calccfg',JSON.stringify({margin:+document.getElementById('calcMargin').value,lev:+document.getElementById('calcLev').value}));
   const c=calcCfg();document.getElementById('calcMargin').value=c.margin;document.getElementById('calcLev').value=c.lev;calcCache.clear();showToast('CALC settings saved');}
